@@ -40,6 +40,14 @@ def valid_loc(value) -> int | None:
     return loc if loc > 0 else None
 
 
+def fixed_loc_size(loc: int) -> str:
+    if loc < 30:
+        return "Small"
+    if loc <= 60:
+        return "Medium"
+    return "Large"
+
+
 def unique_method_locs(frames: list[pd.DataFrame]) -> pd.DataFrame:
     loc_by_url: dict[str, int] = {}
     for frame in frames:

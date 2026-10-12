@@ -30,7 +30,7 @@ from ptc.generator.t2p_test_smell_association import (
     pooled_statistics,
     selected_revision_group_pairs,
 )
-from ptc.generator.t2p_test_smell_loc_group import valid_loc
+from ptc.generator.t2p_test_smell_loc_group import fixed_loc_size, valid_loc
 from ptc.generator.t2p_test_smell_prevalence import (
     PSEUDO_SMELLS,
     load_generated_frames,
@@ -117,11 +117,7 @@ def build_parser():
 
 
 def fixed_control_group(loc: int) -> str:
-    if loc < 30:
-        return "Small"
-    if loc <= 60:
-        return "Medium"
-    return "Large"
+    return fixed_loc_size(loc)
 
 
 def fixed_control_group_frame(smell_frames: list[pd.DataFrame]) -> pd.DataFrame:
