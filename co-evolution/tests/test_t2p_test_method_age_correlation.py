@@ -49,7 +49,6 @@ class TestT2PTestMethodAgeCorrelation(unittest.TestCase):
             strategy="omc--nc",
             tool="historyFinder",
             smell_detector="jnose",
-            revision_group="HTR",
         )
         self.assertEqual(9, len(rows))
         self.assertEqual(OUTPUT_COLUMNS, list(rows[0]))
@@ -69,27 +68,26 @@ class TestT2PTestMethodAgeCorrelation(unittest.TestCase):
             strategy="nc",
             tool="historyFinder",
             smell_detector="jnose",
-            revision_group="NTR",
         )
         smell_rows = [row for row in rows if row["variable"] == "sig_smells_n"]
         self.assertTrue(all(pd.isna(row["correlation"]) for row in smell_rows))
         self.assertTrue(all(pd.isna(row["p_value"]) for row in smell_rows))
         self.assertTrue(all(row["effect_size"] == "" for row in smell_rows))
 
-    def test_main_writes_27_rows(self):
+    def test_main_concatenates_projects_and_writes_9_rows(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            combined_dir = (
+            project_dir = (
                 Path(tmpdir)
                 / "experiment"
                 / "demo-exp"
                 / "t2p-test-method-age-revision-group"
                 / "nc"
                 / "historyFinder"
-                / "jnose--all"
+                / "jnose"
             )
-            combined_dir.mkdir(parents=True)
-            for group in ("NTR", "MTR", "HTR"):
-                self.frame().to_csv(combined_dir / f"{group}.csv", index=False)
+            project_dir.mkdir(parents=True)
+            self.frame().iloc[:2].to_csv(project_dir / "one.csv", index=False)
+            self.frame().iloc[2:].to_csv(project_dir / "two.csv", index=False)
 
             main(
                 [
@@ -111,8 +109,9 @@ class TestT2PTestMethodAgeCorrelation(unittest.TestCase):
             )
             output = pd.read_csv(output_file)
             self.assertEqual(OUTPUT_COLUMNS, output.columns.tolist())
-            self.assertEqual(27, len(output))
-            self.assertEqual({"NTR", "MTR", "HTR"}, set(output["revision_group"]))
+            self.assertEqual(9, len(output))
+            self.assertNotIn("revision_group", output.columns)
+            self.assertTrue(output["observations"].eq(3).all())
             self.assertEqual({"kendall", "spearman", "pearson"}, set(output["correlation_algorithm"]))
 
 

@@ -11,6 +11,7 @@ from scipy.stats import kendalltau, pearsonr, spearmanr
 import mhc.util as util
 from mhc.command_util import (
     build_experiment_parser,
+    list_csv_files,
     resolve_experiment_filters,
     resolve_experiment_paths,
     resolve_smell_detector,
@@ -18,7 +19,6 @@ from mhc.command_util import (
 )
 from ptc.generator.run_stats import GenerationStats, should_generate
 from ptc.generator.t2p_test_method_age_revision_group import (
-    COMBINED_GROUPS,
     OUTPUT_DIRECTORY_NAME as INPUT_DIRECTORY_NAME,
 )
 from ptc.generator.t2p_test_smell_prevalence import strategy_output_file_name
@@ -32,7 +32,6 @@ OUTPUT_COLUMNS = [
     "strategy",
     "tool",
     "smell_detector",
-    "revision_group",
     "variable",
     "observations",
     "age_min",
@@ -77,7 +76,6 @@ def correlation_rows(
     strategy: str,
     tool: str,
     smell_detector: str,
-    revision_group: str,
 ) -> list[dict]:
     rows = []
     for variable in VARIABLES:
@@ -101,7 +99,6 @@ def correlation_rows(
             "strategy": strategy,
             "tool": tool,
             "smell_detector": smell_detector,
-            "revision_group": revision_group,
             "variable": variable,
             "observations": len(pairs),
             "age_min": int(age.min()),
@@ -157,15 +154,12 @@ def main(argv: list[str] | None = None) -> None:
             util.sorted_directory_names(strategy_dir), selected_tools, item_label="tool", strict=False
         )
         for tool in tools:
-            combined_dir = strategy_dir / tool / f"{smell_detector}--all"
-            if not combined_dir.exists():
-                warnings.warn(f"Directory not found, skipping: {combined_dir}")
+            project_dir = strategy_dir / tool / smell_detector
+            if not project_dir.exists():
+                warnings.warn(f"Directory not found, skipping: {project_dir}")
                 continue
-            for revision_group in COMBINED_GROUPS:
-                input_file = combined_dir / f"{revision_group}.csv"
-                if not input_file.exists():
-                    warnings.warn(f"File not found, skipping: {input_file}")
-                    continue
+            frames = []
+            for input_file in list_csv_files(project_dir, None, strict=False):
                 frame = pd.read_csv(input_file, keep_default_na=False, na_filter=False, low_memory=False)
                 missing = [column for column in [AGE_COLUMN, *VARIABLES] if column not in frame.columns]
                 if missing:
@@ -173,27 +167,26 @@ def main(argv: list[str] | None = None) -> None:
                         f"Skipping {input_file}: missing required column(s): {', '.join(missing)}."
                     )
                     continue
+                frames.append(frame)
+            if frames:
                 rows.extend(
                     correlation_rows(
-                        frame,
+                        pd.concat(frames, ignore_index=True),
                         strategy=strategy,
                         tool=tool,
                         smell_detector=smell_detector,
-                        revision_group=revision_group,
                     )
                 )
 
     output_df = pd.DataFrame(rows, columns=OUTPUT_COLUMNS)
     if not output_df.empty:
-        group_order = {group: index for index, group in enumerate(COMBINED_GROUPS)}
         variable_order = {variable: index for index, variable in enumerate(VARIABLES)}
         algorithm_order = {algorithm: index for index, algorithm in enumerate(ALGORITHMS)}
-        output_df["_group_order"] = output_df["revision_group"].map(group_order)
         output_df["_variable_order"] = output_df["variable"].map(variable_order)
         output_df["_algorithm_order"] = output_df["correlation_algorithm"].map(algorithm_order)
         output_df = output_df.sort_values(
-            ["strategy", "tool", "_group_order", "_variable_order", "_algorithm_order"]
-        ).drop(columns=["_group_order", "_variable_order", "_algorithm_order"])
+            ["strategy", "tool", "_variable_order", "_algorithm_order"]
+        ).drop(columns=["_variable_order", "_algorithm_order"])
     os.makedirs(output_file.parent, exist_ok=True)
     output_df.to_csv(output_file, index=False)
     if output_df.empty:
