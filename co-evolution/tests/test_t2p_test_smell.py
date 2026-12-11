@@ -79,11 +79,13 @@ from ptc.generator.t2p_test_smell_association import (
     main as association_main,
 )
 from ptc.generator.t2p_test_smell_revision import (
+    METHOD_METADATA_COLUMNS,
     REVISION_GROUP_1,
     REVISION_GROUP_2,
     REVISION_GROUP_3,
     assign_revision_group,
     build_project_frame,
+    method_metadata_frame,
     main as revision_generator_main,
     output_directory,
 )
@@ -325,6 +327,14 @@ class TestT2PTestSmell(unittest.TestCase):
                 {"url": "test://B", "smell": "VT"},
             ]
         )
+        history_df = pd.DataFrame(
+            [
+                {"url": "test://A", "age": 365, "loc_init": 29},
+                {"url": "prod://A1", "age": 730, "loc_init": 30},
+                {"url": "prod://A2", "age": 1096, "loc_init": 60},
+                {"url": "test://B", "age": 0, "loc_init": 61},
+            ]
+        )
 
         output_df = build_project_frame(
             project_df,
@@ -332,6 +342,7 @@ class TestT2PTestSmell(unittest.TestCase):
             ["ch_diff", "ch_all"],
             project="demo",
             min_t2p_revision=5,
+            history_df=history_df,
         )
 
         self.assertEqual(
@@ -339,6 +350,7 @@ class TestT2PTestSmell(unittest.TestCase):
                 "project",
                 "from_url",
                 "to_url",
+                *METHOD_METADATA_COLUMNS,
                 "from_ch_diff",
                 "to_ch_diff",
                 "from_ch_all",
@@ -352,6 +364,29 @@ class TestT2PTestSmell(unittest.TestCase):
         self.assertEqual(["prod://A1", "prod://A2"], output_df[output_df["from_url"] == "test://A"]["to_url"].tolist())
         self.assertEqual(["AR ET", "AR ET"], output_df[output_df["from_url"] == "test://A"]["smells"].tolist())
         self.assertEqual([REVISION_GROUP_1, REVISION_GROUP_3, REVISION_GROUP_2], output_df["rg_ch_diff"].tolist())
+        self.assertEqual([365, 365, 0], output_df["from_age"].tolist())
+        self.assertEqual([730, 1096, pd.NA], output_df["to_age"].tolist())
+        self.assertEqual([29, 29, 61], output_df["from_loc_init"].tolist())
+        self.assertEqual([30, 60, pd.NA], output_df["to_loc_init"].tolist())
+        self.assertEqual(["Small", "Small", "Large"], output_df["from_loc_init_size"].tolist())
+        self.assertEqual(["Medium", "Medium", ""], output_df["to_loc_init_size"].tolist())
+
+    def test_method_metadata_uses_first_valid_duplicate_values(self):
+        metadata = method_metadata_frame(
+            pd.DataFrame(
+                [
+                    {"url": "test://A", "age": "bad", "loc_init": 0},
+                    {"url": "test://A", "age": 42, "loc_init": 1},
+                    {"url": "test://A", "age": 99, "loc_init": 61},
+                    {"url": "test://invalid", "age": -1, "loc_init": -1},
+                ]
+            )
+        ).set_index("url")
+
+        self.assertEqual(42, metadata.loc["test://A", "age"])
+        self.assertEqual(1, metadata.loc["test://A", "loc_init"])
+        self.assertTrue(pd.isna(metadata.loc["test://invalid", "age"]))
+        self.assertTrue(pd.isna(metadata.loc["test://invalid", "loc_init"]))
 
     def test_revision_generator_rejects_min_t2p_links(self):
         with self.assertRaises(SystemExit):
@@ -373,6 +408,14 @@ class TestT2PTestSmell(unittest.TestCase):
                 [self.row("missing-smell", "test://missing", "prod://missing", 30, 1, 30, 1)],
             )
             self.write_smells(experiment_dir, "demo", [{"url": "test://A", "smell": "AR"}])
+            self.write_method_history(
+                experiment_dir,
+                "demo",
+                [
+                    {"url": "test://A", "age": 365, "loc_init": 29},
+                    {"url": "prod://A", "age": 730, "loc_init": 61},
+                ],
+            )
 
             with self.assertWarnsRegex(UserWarning, "Test smell CSV not found"):
                 revision_generator_main(
@@ -399,6 +442,12 @@ class TestT2PTestSmell(unittest.TestCase):
             self.assertFalse((output_dir / "missing-smell.csv").exists())
             output_df = pd.read_csv(output_dir / "demo.csv", keep_default_na=False, na_filter=False)
             self.assertEqual([REVISION_GROUP_1], output_df["rg_ch_diff"].tolist())
+            self.assertEqual([365], output_df["from_age"].tolist())
+            self.assertEqual([730], output_df["to_age"].tolist())
+            self.assertEqual([29], output_df["from_loc_init"].tolist())
+            self.assertEqual([61], output_df["to_loc_init"].tolist())
+            self.assertEqual(["Small"], output_df["from_loc_init_size"].tolist())
+            self.assertEqual(["Large"], output_df["to_loc_init_size"].tolist())
 
     def test_revision_generator_unlinks_stale_output_when_smell_file_missing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -636,7 +685,7 @@ class TestT2PTestSmell(unittest.TestCase):
                 )
 
             output_df = pd.read_csv(
-                experiment_dir / "aggregate" / "t2p-test-smell-prevalence.csv",
+                experiment_dir / "aggregate" / "t2p-test-smell-prevalence--nc.csv",
                 keep_default_na=False,
                 na_filter=False,
             )
@@ -1022,7 +1071,7 @@ class TestT2PTestSmell(unittest.TestCase):
                 ]
             )
 
-            output_df = pd.read_csv(experiment_dir / "aggregate" / "t2p-test-smell-association.csv")
+            output_df = pd.read_csv(experiment_dir / "aggregate" / "t2p-test-smell-association--nc.csv")
             self.assertEqual(
                 {("HTR", "NTR"), ("ATR", "NTR"), ("MTR", "NTR")},
                 set(zip(output_df["focal_group"], output_df["baseline_group"])),
@@ -1189,7 +1238,7 @@ class TestT2PTestSmell(unittest.TestCase):
                 ],
                 ignore_index=True,
             )
-            table_input.to_csv(aggregate_dir / "t2p-test-smell-association.csv", index=False)
+            table_input.to_csv(aggregate_dir / "t2p-test-smell-association--nc.csv", index=False)
             association_table_main(
                 [
                     "--workspace-directory",
@@ -1274,7 +1323,7 @@ class TestT2PTestSmell(unittest.TestCase):
             experiment_dir = self.create_experiment(tmpdir)
             aggregate_dir = experiment_dir / "aggregate"
             aggregate_dir.mkdir(parents=True, exist_ok=True)
-            frame.to_csv(aggregate_dir / "t2p-test-smell-association.csv", index=False)
+            frame.to_csv(aggregate_dir / "t2p-test-smell-association--nc.csv", index=False)
 
             def fake_compile(tex_file):
                 pdf_file = tex_file.with_suffix(".pdf")
@@ -1405,7 +1454,7 @@ class TestT2PTestSmell(unittest.TestCase):
             experiment_dir = self.create_experiment(tmpdir)
             aggregate_dir = experiment_dir / "aggregate"
             aggregate_dir.mkdir(parents=True, exist_ok=True)
-            frame.to_csv(aggregate_dir / "t2p-test-smell-association.csv", index=False)
+            frame.to_csv(aggregate_dir / "t2p-test-smell-association--nc.csv", index=False)
 
             association_table_main(
                 [
@@ -1842,7 +1891,7 @@ class TestT2PTestSmell(unittest.TestCase):
                     self.prevalence_row("nc", "historyFinder", "jnose", "ch_diff", REVISION_GROUP_1, "ET", 0, 4, 0),
                     self.prevalence_row("nc", "historyFinder", "jnose", "ch_diff", REVISION_GROUP_1, ALL_SMELLS, 25, 4, 1),
                 ]
-            ).to_csv(aggregate_dir / "t2p-test-smell-prevalence.csv", index=False)
+            ).to_csv(aggregate_dir / "t2p-test-smell-prevalence--nc.csv", index=False)
 
             wilcoxon_main(
                 [
@@ -1865,7 +1914,7 @@ class TestT2PTestSmell(unittest.TestCase):
             )
 
             output_df = pd.read_csv(
-                aggregate_dir / "t2p-test-smell-prevalence-wilcoxon-srt.csv",
+                aggregate_dir / "t2p-test-smell-prevalence-wilcoxon-srt--nc.csv",
                 keep_default_na=False,
             )
             self.assertEqual(["HTR,NTR"], output_df["groups"].tolist())
@@ -2018,7 +2067,7 @@ class TestT2PTestSmell(unittest.TestCase):
             )
 
             output_df = pd.read_csv(
-                experiment_dir / "aggregate" / "t2p-test-smell-count-mww.csv",
+                experiment_dir / "aggregate" / "t2p-test-smell-count-mww--nc.csv",
                 keep_default_na=False,
             )
             self.assertEqual(COUNT_MWW_COLUMNS, output_df.columns.tolist())
@@ -2580,7 +2629,7 @@ class TestT2PTestSmell(unittest.TestCase):
                     self.association_output_row("EH", 4.4, REVISION_GROUP_MTR, REVISION_GROUP_1),
                     self.association_output_row("DA", 3.8, REVISION_GROUP_MTR, REVISION_GROUP_1),
                 ]
-            ).to_csv(experiment_dir / "aggregate" / "t2p-test-smell-association.csv", index=False)
+            ).to_csv(experiment_dir / "aggregate" / "t2p-test-smell-association--nc.csv", index=False)
 
             plot_args = [
                 "--workspace-directory",
@@ -2600,8 +2649,8 @@ class TestT2PTestSmell(unittest.TestCase):
             size_control_association_main([*generator_args, "--min-t2p-links", "0", "--replace"])
             size_control_effectplot_main(plot_args)
 
-            self.assertTrue((experiment_dir / "aggregate" / "t2p-test-smell-size-control-association.csv").exists())
-            output_df = pd.read_csv(experiment_dir / "aggregate" / "t2p-test-smell-size-control-association.csv")
+            self.assertTrue((experiment_dir / "aggregate" / "t2p-test-smell-size-control-association--nc.csv").exists())
+            output_df = pd.read_csv(experiment_dir / "aggregate" / "t2p-test-smell-size-control-association--nc.csv")
             self.assertEqual(21, len(output_df))
             self.assertEqual({"AR", "VT", "MNT", "CTL", "EH", "DA", COMBINED_ROBUST_SMELLS}, set(output_df["smell"]))
             self.assertIn("odds_ratio", output_df.columns)
@@ -2631,7 +2680,7 @@ class TestT2PTestSmell(unittest.TestCase):
                     "--replace",
                 ]
             )
-            output_df = pd.read_csv(experiment_dir / "aggregate" / "t2p-test-smell-size-control-association.csv")
+            output_df = pd.read_csv(experiment_dir / "aggregate" / "t2p-test-smell-size-control-association--nc.csv")
             self.assertEqual({(REVISION_GROUP_MTR, REVISION_GROUP_1)}, set(zip(output_df["focal_group"], output_df["baseline_group"])))
             self.assertEqual(21, len(output_df))
             self.assertEqual("--MTR-NTR", size_control_pair_suffix(REVISION_GROUP_MTR, REVISION_GROUP_1))
@@ -2833,6 +2882,11 @@ class TestT2PTestSmell(unittest.TestCase):
 
     def write_smells(self, experiment_dir: Path, project: str, rows: list[dict]) -> None:
         output_file = experiment_dir / "test-smell" / "jnose" / "nc" / f"{project}.csv"
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(rows).to_csv(output_file, index=False)
+
+    def write_method_history(self, experiment_dir: Path, project: str, rows: list[dict]) -> None:
+        output_file = experiment_dir / "method-history" / "historyFinder" / f"{project}.csv"
         output_file.parent.mkdir(parents=True, exist_ok=True)
         pd.DataFrame(rows).to_csv(output_file, index=False)
 
